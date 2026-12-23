@@ -1,4 +1,5 @@
 import hashlib
+import html
 import json
 import os
 import re
@@ -10,10 +11,12 @@ import urllib.request
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 
 API = "https://api.nexusmods.com/v3"
+GRAPHQL = "https://api.nexusmods.com/v2/graphql"
 
 
 def required(name):
@@ -35,6 +38,60 @@ def nexus(path):
 		raise RuntimeError(f"Nexus request {path} failed with HTTP {error.code}") from None
 	except urllib.error.URLError as error:
 		raise RuntimeError(f"Nexus request {path} failed: {error.reason}") from None
+
+
+def file_description(mod, file_id, version, allow_missing=False):
+	query = """query ($game: ID!, $mod: ID!) {
+		modFiles(gameId: $game, modId: $mod) {
+			fileId groupId description
+		}
+	}"""
+	body = json.dumps({"query": query, "variables": {
+		"game": mod["game_id"], "mod": mod["game_scoped_id"],
+	}}).encode("utf-8")
+	request = urllib.request.Request(
+		GRAPHQL, data=body, headers={
+			"Content-Type": "application/json",
+			"User-Agent": "Mozilla/5.0 OcbNexusRelease7D2D",
+		},
+	)
+	try:
+		with urllib.request.urlopen(request, timeout=30) as response:
+			result = json.load(response)
+	except urllib.error.HTTPError as error:
+		raise RuntimeError(f"Nexus file description request failed with HTTP {error.code}") from None
+	except urllib.error.URLError as error:
+		raise RuntimeError(f"Nexus file description request failed: {error.reason}") from None
+	if result.get("errors"):
+		raise RuntimeError("Nexus could not retrieve the file description")
+	files = result["data"]["modFiles"]
+	matches = [item for item in files if str(item["groupId"]) == file_id
+			   and str(item["fileId"]) == str(version["game_scoped_id"])]
+	if not matches and allow_missing:
+		return None
+	if len(matches) != 1 or not isinstance(matches[0]["description"], str):
+		raise ValueError("Could not uniquely retrieve the Nexus file description")
+	description = re.sub(r"(?i)(?:\r?\n[ \t]*)?<br\s*/?>", "\n", matches[0]["description"])
+	if re.search(r"<[^>]+>", description):
+		raise ValueError("Nexus file description contains unsupported HTML")
+	return html.unescape(description).strip()
+
+
+def updated_description(description, game_version, old_version):
+	if not game_version:
+		return description
+	if not re.fullmatch(r"V[0-9]+(?:\.[0-9]+)*", game_version):
+		raise ValueError("Game version must be in the form V3.4")
+	pattern = r"(?m)^This version is for 7D2D ([^\n]+)$"
+	matches = list(re.finditer(pattern, description))
+	if len(matches) != 1:
+		raise ValueError("Expected one current 7D2D compatibility line in the Nexus description; use a description override")
+	match = matches[0]
+	previous = match.group(1).strip()
+	if previous.casefold() == game_version.casefold():
+		return description
+	replacement = f"This version is for 7D2D {game_version}\nFor 7D2D {previous} use mod version {old_version}"
+	return description[:match.start()] + replacement + description[match.end():]
 
 
 def ids():
@@ -91,9 +148,10 @@ def output(name, value):
 
 def prepare():
 	mod_id, file_id = ids()
-	description = required("NEXUS_DESCRIPTION")
-	if len(description) > 255:
-		raise ValueError("Nexus file description exceeds 255 characters")
+	description_override = os.environ.get("NEXUS_DESCRIPTION", "").strip()
+	game_version = os.environ.get("NEXUS_GAME_VERSION", "").strip()
+	if description_override and game_version:
+		raise ValueError("Specify either a description override or a game version, not both")
 	with open(required("GITHUB_EVENT_PATH"), encoding="utf-8") as stream:
 		event = json.load(stream)
 	release = event["release"]
@@ -112,6 +170,20 @@ def prepare():
 	versions = nexus(f"/mod-files/{file_id}/versions")["data"]["versions"]
 	if any(item["version"] == version for item in versions):
 		raise ValueError("This Nexus file version already exists; inspect it before recovery")
+	if not versions:
+		raise ValueError("The Nexus file has no existing versions")
+	try:
+		latest_position = max(Decimal(item["position"]) for item in versions)
+		latest = [item for item in versions if Decimal(item["position"]) == latest_position]
+	except InvalidOperation:
+		raise ValueError("Nexus returned an invalid file version position") from None
+	if len(latest) != 1 or latest[0]["category"] != "main":
+		raise ValueError("The latest Nexus file version is not a unique main file")
+	mod = nexus(f"/mods/{mod_id}")["data"]
+	description = description_override or updated_description(
+		file_description(mod, file_id, latest[0]), game_version, latest[0]["version"])
+	if not description or len(description) > 255:
+		raise ValueError("Nexus file description must contain 1 to 255 characters")
 	if changelog_for(mod_id, version) is not None:
 		raise ValueError("This Nexus changelog already exists; inspect it before recovery")
 	pattern = re.compile(rf"{re.escape(name)}-{re.escape(version)}(?:-[^/\\]+)?\.zip")
@@ -150,6 +222,7 @@ def prepare():
 	output("archive", str(archive))
 	output("version", version)
 	output("display_name", filename)
+	output("description", description)
 	output("changelog", changelog)
 	print(f"Validated GitHub release {version}, archive {filename}, and Nexus file {file_id}")
 
@@ -170,7 +243,7 @@ def verify():
 				and matches[0]["version"] == version
 				and matches[0]["name"] == display_name
 				and matches[0]["category"] == "main"
-				and matches[0]["description"] == description
+				and file_description(mod, file_id, matches[0], allow_missing=True) == description
 				and entries is not None and "\n".join(entries).strip() == expected):
 			print(f"Verified Nexus mod {mod_id}, file version {version_id}, and changelog {version}")
 			return

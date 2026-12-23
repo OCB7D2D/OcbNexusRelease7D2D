@@ -13,9 +13,12 @@ inputs:
   file_id:
     description: Nexus Mods file group ID
     required: true
+  game_version:
+    description: Game version to use in the existing file description
+    required: false
   description:
-    description: Description of the new Nexus file version
-    required: true
+    description: Override the existing Nexus file description
+    required: false
 runs:
   using: composite
   steps:
@@ -32,6 +35,7 @@ runs:
         NEXUS_MOD_ID: ${{ inputs.mod_id }}
         NEXUS_FILE_ID: ${{ inputs.file_id }}
         NEXUS_DESCRIPTION: ${{ inputs.description }}
+        NEXUS_GAME_VERSION: ${{ inputs.game_version }}
         GH_TOKEN: ${{ inputs.github_token }}
         ACTION_PATH: ${{ github.action_path }}
       run: python3 "$ACTION_PATH/release.py" prepare
@@ -45,7 +49,7 @@ runs:
         filename: ${{ steps.prepare.outputs.archive }}
         version: ${{ steps.prepare.outputs.version }}
         display_name: ${{ steps.prepare.outputs.display_name }}
-        description: ${{ inputs.description }}
+        description: ${{ steps.prepare.outputs.description }}
         changelog: ${{ steps.prepare.outputs.changelog }}
         category: main
         archive_existing_version: false
@@ -56,7 +60,7 @@ runs:
         NEXUS_API_KEY: ${{ inputs.api_key }}
         NEXUS_MOD_ID: ${{ inputs.mod_id }}
         NEXUS_FILE_ID: ${{ inputs.file_id }}
-        NEXUS_DESCRIPTION: ${{ inputs.description }}
+        NEXUS_DESCRIPTION: ${{ steps.prepare.outputs.description }}
         NEXUS_VERSION: ${{ steps.prepare.outputs.version }}
         NEXUS_VERSION_ID: ${{ steps.upload.outputs.version_id }}
         NEXUS_DISPLAY_NAME: ${{ steps.prepare.outputs.display_name }}

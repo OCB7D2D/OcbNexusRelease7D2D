@@ -16,7 +16,7 @@ manually publishing that draft triggers this action.
    the v3 API. The action verifies that the file belongs to the selected mod.
 3. Add a separate release job to the mod's `.github/workflows/ci.yml`. Keep the
    current build job restricted to push events. Insert the verified numeric IDs
-   and a reviewed file description (maximum 255 characters) in this file:
+   and, if its description follows the format below, the target game version:
 
 ```yaml
 on:
@@ -46,7 +46,7 @@ jobs:
           api_key: ${{ secrets.NEXUSMODS_API_KEY }}
           mod_id: 'GLOBAL_MOD_ID'
           file_id: 'FILE_GROUP_ID'
-          description: 'Main archive for the supported 7 Days to Die version.'
+          game_version: 'V3.4'
 ```
 
 Publish the action repository and install the workflow before tagging the
@@ -69,9 +69,20 @@ manual publication of the draft does trigger the `published` event.
   neither this file version nor this version's changelog already exists. It
   uses the official Nexus upload action, creates a main file version, leaves
   the previous version unarchived, updates the mod version, adds the README
-  changelog and verifies the returned Nexus metadata. Review the description
-  for each release. Prereleases are excluded in the example.
-- The underlying Nexus action and some Nexus v3 endpoints are experimental or
+  changelog and verifies the returned Nexus metadata. Prereleases are excluded
+  in the example.
+- The action reads the latest main file's description via Nexus GraphQL. With
+  `game_version`, it replaces exactly one `This version is for 7D2D ...` line
+  and records the previous compatibility and mod version. If the game version
+  has not changed, it leaves the line unchanged. Without `game_version`, it
+  preserves the description. Review compatibility before each release; update
+  `game_version` along with the compiler's game version.
+- For a different description format, omit `game_version` and optionally pass a
+  complete `description` override. The inputs cannot be combined. Unsupported
+  HTML, an ambiguous compatibility line or a description over 255 characters
+  causes the job to stop before upload; edit the Nexus description or provide
+  a reviewed override. Nexus file descriptions must be publicly readable.
+- The underlying Nexus action and some Nexus endpoints are experimental or
   beta. Do not enable step-debug logging for jobs handling the Nexus key.
 
 ## Failure recovery
