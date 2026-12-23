@@ -1,0 +1,64 @@
+name: Publish a GitHub release to Nexus Mods
+description: Upload the published GitHub release archive as a Nexus file version
+inputs:
+  api_key:
+    description: Nexus Mods API key
+    required: true
+  github_token:
+    description: GitHub token with contents read access
+    required: true
+  mod_id:
+    description: Nexus Mods global mod ID
+    required: true
+  file_id:
+    description: Nexus Mods file group ID
+    required: true
+  description:
+    description: Description of the new Nexus file version
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Check out the release tag
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      with:
+        ref: refs/tags/${{ github.event.release.tag_name }}
+        persist-credentials: false
+    - name: Validate release and download archive
+      id: prepare
+      shell: bash
+      env:
+        NEXUS_API_KEY: ${{ inputs.api_key }}
+        NEXUS_MOD_ID: ${{ inputs.mod_id }}
+        NEXUS_FILE_ID: ${{ inputs.file_id }}
+        NEXUS_DESCRIPTION: ${{ inputs.description }}
+        GH_TOKEN: ${{ inputs.github_token }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: python3 "$ACTION_PATH/release.py" prepare
+    - name: Upload to Nexus Mods
+      id: upload
+      uses: Nexus-Mods/upload-action@98532f7670c27cbecc78fae03fa3e278147827e2 # v1.0.0-beta.11
+      with:
+        api_key: ${{ inputs.api_key }}
+        file_id: ${{ inputs.file_id }}
+        mod_id: ${{ inputs.mod_id }}
+        filename: ${{ steps.prepare.outputs.archive }}
+        version: ${{ steps.prepare.outputs.version }}
+        display_name: ${{ steps.prepare.outputs.display_name }}
+        description: ${{ inputs.description }}
+        changelog: ${{ steps.prepare.outputs.changelog }}
+        category: main
+        archive_existing_version: false
+        update_mod_version: true
+    - name: Verify Nexus publication
+      shell: bash
+      env:
+        NEXUS_API_KEY: ${{ inputs.api_key }}
+        NEXUS_MOD_ID: ${{ inputs.mod_id }}
+        NEXUS_FILE_ID: ${{ inputs.file_id }}
+        NEXUS_DESCRIPTION: ${{ inputs.description }}
+        NEXUS_VERSION: ${{ steps.prepare.outputs.version }}
+        NEXUS_VERSION_ID: ${{ steps.upload.outputs.version_id }}
+        NEXUS_DISPLAY_NAME: ${{ steps.prepare.outputs.display_name }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: python3 "$ACTION_PATH/release.py" verify
