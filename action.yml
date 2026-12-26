@@ -19,6 +19,10 @@ inputs:
   description:
     description: Override the existing Nexus file description
     required: false
+  category:
+    description: Category of the Nexus file, either main or optional
+    required: false
+    default: main
 runs:
   using: composite
   steps:
@@ -36,6 +40,7 @@ runs:
         NEXUS_FILE_ID: ${{ inputs.file_id }}
         NEXUS_DESCRIPTION: ${{ inputs.description }}
         NEXUS_GAME_VERSION: ${{ inputs.game_version }}
+        NEXUS_CATEGORY: ${{ inputs.category }}
         GH_TOKEN: ${{ inputs.github_token }}
         ACTION_PATH: ${{ github.action_path }}
       run: python3 "$ACTION_PATH/release.py" prepare
@@ -51,9 +56,9 @@ runs:
         display_name: ${{ steps.prepare.outputs.display_name }}
         description: ${{ steps.prepare.outputs.description }}
         changelog: ${{ steps.prepare.outputs.changelog }}
-        category: main
+        category: ${{ inputs.category }}
         archive_existing_version: false
-        update_mod_version: true
+        update_mod_version: ${{ inputs.category == 'main' }}
     - name: Verify Nexus publication
       shell: bash
       env:
@@ -64,5 +69,6 @@ runs:
         NEXUS_VERSION: ${{ steps.prepare.outputs.version }}
         NEXUS_VERSION_ID: ${{ steps.upload.outputs.version_id }}
         NEXUS_DISPLAY_NAME: ${{ steps.prepare.outputs.display_name }}
+        NEXUS_CATEGORY: ${{ inputs.category }}
         ACTION_PATH: ${{ github.action_path }}
       run: python3 "$ACTION_PATH/release.py" verify

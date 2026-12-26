@@ -102,6 +102,13 @@ def ids():
 	return mod_id, file_id
 
 
+def file_category():
+	category = os.environ.get("NEXUS_CATEGORY", "").strip() or "main"
+	if category not in ("main", "optional"):
+		raise ValueError("Nexus file category must be main or optional")
+	return category
+
+
 def changelog_for(mod_id, version):
 	page = 1
 	while True:
@@ -148,6 +155,7 @@ def output(name, value):
 
 def prepare():
 	mod_id, file_id = ids()
+	category = file_category()
 	description_override = os.environ.get("NEXUS_DESCRIPTION", "").strip()
 	game_version = os.environ.get("NEXUS_GAME_VERSION", "").strip()
 	if description_override and game_version:
@@ -177,14 +185,15 @@ def prepare():
 		latest = [item for item in versions if Decimal(item["position"]) == latest_position]
 	except InvalidOperation:
 		raise ValueError("Nexus returned an invalid file version position") from None
-	if len(latest) != 1 or latest[0]["category"] != "main":
-		raise ValueError("The latest Nexus file version is not a unique main file")
+	if len(latest) != 1 or latest[0]["category"] != category:
+		raise ValueError(f"The latest Nexus file version is not a unique {category} file")
 	mod = nexus(f"/mods/{mod_id}")["data"]
 	description = description_override or updated_description(
 		file_description(mod, file_id, latest[0]), game_version, latest[0]["version"])
 	if not description or len(description) > 255:
 		raise ValueError("Nexus file description must contain 1 to 255 characters")
-	if changelog_for(mod_id, version) is not None:
+	# The mod changelog and version belong to the main file
+	if category == "main" and changelog_for(mod_id, version) is not None:
 		raise ValueError("This Nexus changelog already exists; inspect it before recovery")
 	pattern = re.compile(rf"{re.escape(name)}-{re.escape(version)}(?:-[^/\\]+)?\.zip")
 	assets = [asset for asset in release["assets"] if pattern.fullmatch(asset["name"])
@@ -223,29 +232,35 @@ def prepare():
 	output("version", version)
 	output("display_name", filename)
 	output("description", description)
-	output("changelog", changelog)
+	output("changelog", changelog if category == "main" else "")
 	print(f"Validated GitHub release {version}, archive {filename}, and Nexus file {file_id}")
 
 
 def verify():
 	mod_id, file_id = ids()
+	category = file_category()
 	version = required("NEXUS_VERSION")
 	version_id = required("NEXUS_VERSION_ID")
 	description = required("NEXUS_DESCRIPTION")
 	display_name = required("NEXUS_DISPLAY_NAME")
-	expected = changelog_from_readme(Path("README.md").read_text(encoding="utf-8"), version)
+	expected = None
+	if category == "main":
+		expected = changelog_from_readme(Path("README.md").read_text(encoding="utf-8"), version)
 	for attempt in range(6):
 		mod = nexus(f"/mods/{mod_id}")["data"]
 		versions = nexus(f"/mod-files/{file_id}/versions")["data"]["versions"]
 		matches = [item for item in versions if str(item["id"]) == version_id]
-		entries = changelog_for(mod_id, version)
-		if (mod["version"] == version and len(matches) == 1
+		published = True
+		if category == "main":
+			entries = changelog_for(mod_id, version)
+			published = (mod["version"] == version and entries is not None
+						 and "\n".join(entries).strip() == expected)
+		if (published and len(matches) == 1
 				and matches[0]["version"] == version
 				and matches[0]["name"] == display_name
-				and matches[0]["category"] == "main"
-				and file_description(mod, file_id, matches[0], allow_missing=True) == description
-				and entries is not None and "\n".join(entries).strip() == expected):
-			print(f"Verified Nexus mod {mod_id}, file version {version_id}, and changelog {version}")
+				and matches[0]["category"] == category
+				and file_description(mod, file_id, matches[0], allow_missing=True) == description):
+			print(f"Verified Nexus mod {mod_id} and {category} file version {version_id} ({version})")
 			return
 		if attempt < 5:
 			time.sleep(5)
